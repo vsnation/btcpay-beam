@@ -8,7 +8,7 @@ services:
     environment:
       - DATABASE_URL=mongodb://mongo:27017/beampay_server
       - BEAM_WALLET_API_RPC=http://host.docker.internal:10000/api/wallet
-      - SECRET_KEY=${SECRET_KEY:-change-me-to-a-random-secret}
+      - SECRET_KEY=${SECRET_KEY:?Set SECRET_KEY in .env (python3 -c 'import secrets; print(secrets.token_hex(32))')}
       - HOST=0.0.0.0
       - PORT=8420
     depends_on:
@@ -17,8 +17,9 @@ services:
 
   mongo:
     image: mongo:7
+    # MongoDB has no password here: never publish it beyond this machine.
     ports:
-      - "27017:27017"
+      - "127.0.0.1:27017:27017"
     volumes:
       - mongo_data:/data/db
     restart: unless-stopped

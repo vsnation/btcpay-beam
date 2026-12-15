@@ -5,7 +5,7 @@ Provides wallet balance, send, receive, and UTXO management.
 from fastapi import APIRouter, HTTPException, Depends
 from app.db import db
 from app.models.schemas import WalletSendRequest
-from app.services.auth import require_auth
+from app.services.auth import require_admin_store
 from app.services.beam_client import beam_api, BeamConnectionError, BeamAPIError
 from app.config import GROTH_PER_BEAM, DEFAULT_FEE_GROTH
 
@@ -13,7 +13,7 @@ router = APIRouter(prefix="/api/v1", tags=["Store Wallet"])
 
 
 @router.get("/stores/{store_id}/payment-methods/BEAM/wallet")
-async def get_wallet_info(store_id: str, auth=Depends(require_auth)):
+async def get_wallet_info(store_id: str, auth=Depends(require_admin_store)):
     try:
         status = beam_api.wallet_status()
     except BeamConnectionError:
@@ -37,7 +37,7 @@ async def get_wallet_info(store_id: str, auth=Depends(require_auth)):
 
 
 @router.get("/stores/{store_id}/payment-methods/BEAM/wallet/address")
-async def get_receive_address(store_id: str, auth=Depends(require_auth)):
+async def get_receive_address(store_id: str, auth=Depends(require_admin_store)):
     try:
         address = beam_api.create_address(label=f"store:{store_id}", wallet_type="regular")
     except BeamConnectionError:
@@ -46,7 +46,7 @@ async def get_receive_address(store_id: str, auth=Depends(require_auth)):
 
 
 @router.post("/stores/{store_id}/payment-methods/BEAM/wallet/send")
-async def wallet_send(store_id: str, req: WalletSendRequest, auth=Depends(require_auth)):
+async def wallet_send(store_id: str, req: WalletSendRequest, auth=Depends(require_admin_store)):
     """Send BEAM from the store wallet."""
     try:
         validation = beam_api.validate_address(req.destination)
@@ -80,7 +80,7 @@ async def wallet_send(store_id: str, req: WalletSendRequest, auth=Depends(requir
 
 
 @router.get("/stores/{store_id}/payment-methods/BEAM/wallet/transactions")
-async def wallet_transactions(store_id: str, count: int = 50, skip: int = 0, auth=Depends(require_auth)):
+async def wallet_transactions(store_id: str, count: int = 50, skip: int = 0, auth=Depends(require_admin_store)):
     try:
         txs = beam_api.tx_list(count=count, skip=skip)
     except BeamConnectionError:
@@ -107,7 +107,7 @@ async def wallet_transactions(store_id: str, count: int = 50, skip: int = 0, aut
 
 
 @router.get("/stores/{store_id}/payment-methods/BEAM/wallet/utxos")
-async def wallet_utxos(store_id: str, auth=Depends(require_auth)):
+async def wallet_utxos(store_id: str, auth=Depends(require_admin_store)):
     try:
         utxos = beam_api.get_utxo(count=100)
     except BeamConnectionError:

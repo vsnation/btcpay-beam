@@ -21,6 +21,10 @@ GET  /i/{invoiceId}                        → Redirect customer to checkout
 POST /api/v1/stores/{storeId}/webhooks     → Register webhook for order updates
 ```
 
+The shop's API key only needs `btcpay.store.cancreateinvoice` (add `:{storeId}` to limit it to one store).
+Register the webhook once, signed in as the store owner (`Authorization: Bearer <login token>`):
+API keys can create and view invoices, nothing else.
+
 ### Webhook Events
 
 Configure your webhook to listen for:

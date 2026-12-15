@@ -12,7 +12,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from app.config import HOST, PORT
+from app.config import HOST, PORT, SECRET_KEY
 from app.db import create_indexes
 from app.routes import health, users, api_keys, stores, invoices, webhooks
 from app.routes import payment_requests, pull_payments, wallet, notifications, checkout
@@ -35,6 +35,13 @@ background_tasks = []
 async def lifespan(app: FastAPI):
     # Startup
     logger.info("BeamPayServer starting...")
+    # Logins are JWTs signed with SECRET_KEY. With the published placeholder anyone
+    # can sign a token for any account, so refuse to run rather than run open.
+    if not SECRET_KEY or SECRET_KEY == "change-me-to-a-random-secret" or len(SECRET_KEY) < 32:
+        raise RuntimeError(
+            "SECRET_KEY is missing, the placeholder, or shorter than 32 characters. "
+            "Set it in .env, e.g. SECRET_KEY=$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+        )
     await create_indexes()
 
     # Start background workers (same pattern as BeamPay daemons)

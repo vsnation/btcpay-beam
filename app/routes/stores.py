@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from bson import ObjectId
 from app.db import db
 from app.models.schemas import CreateStoreRequest, UpdateStoreRequest
-from app.services.auth import require_auth
+from app.services.auth import require_auth, check_store_access
 from app.config import INVOICE_EXPIRATION_MINUTES
 
 router = APIRouter(prefix="/api/v1", tags=["Stores"])
@@ -21,18 +21,6 @@ def store_response(s):
         "customCSS": s.get("customCSS"),
         "created": s["created"],
     }
-
-
-async def get_store_or_404(store_id: str, user_id: str):
-    store = await db.stores.find_one({"_id": store_id})
-    if not store:
-        raise HTTPException(status_code=404, detail="Store not found")
-    if store["ownerId"] != user_id:
-        # Check if user has access via store_users
-        access = await db.store_users.find_one({"storeId": store_id, "userId": user_id})
-        if not access:
-            raise HTTPException(status_code=403, detail="No access to this store")
-    return store
 
 
 @router.get("/stores")
@@ -62,13 +50,13 @@ async def create_store(req: CreateStoreRequest, auth=Depends(require_auth)):
 
 @router.get("/stores/{store_id}")
 async def get_store(store_id: str, auth=Depends(require_auth)):
-    store = await get_store_or_404(store_id, auth["userId"])
+    store = await check_store_access(store_id, auth["userId"])
     return store_response(store)
 
 
 @router.put("/stores/{store_id}")
 async def update_store(store_id: str, req: UpdateStoreRequest, auth=Depends(require_auth)):
-    store = await get_store_or_404(store_id, auth["userId"])
+    store = await check_store_access(store_id, auth["userId"])
     updates = {}
     if req.name is not None:
         updates["name"] = req.name
@@ -91,7 +79,7 @@ async def update_store(store_id: str, req: UpdateStoreRequest, auth=Depends(requ
 
 @router.delete("/stores/{store_id}")
 async def delete_store(store_id: str, auth=Depends(require_auth)):
-    store = await get_store_or_404(store_id, auth["userId"])
+    store = await check_store_access(store_id, auth["userId"])
     if store["ownerId"] != auth["userId"]:
         raise HTTPException(status_code=403, detail="Only owner can delete store")
     await db.stores.delete_one({"_id": store_id})

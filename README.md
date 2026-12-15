@@ -90,7 +90,7 @@ All endpoints follow BTCPay Server Greenfield API v1:
 |----------|-------------|
 | `GET /api/v1/health` | Health check |
 | `GET /api/v1/server/info` | Server info, wallet status |
-| `POST /api/v1/users` | Create user |
+| `POST /api/v1/users` | Create user (the first account becomes the server admin; after that only an admin can add users) |
 | `POST /api/v1/api-keys` | Create API key |
 | `POST /api/v1/stores` | Create store |
 | `POST /api/v1/stores/{id}/invoices` | Create invoice |

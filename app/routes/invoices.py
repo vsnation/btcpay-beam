@@ -10,7 +10,7 @@ from app.db import db
 from app.models.schemas import (
     CreateInvoiceRequest, MarkInvoiceRequest, InvoiceStatus,
 )
-from app.services.auth import require_auth, can_create_invoice, can_view_invoices
+from app.services.auth import require_store_access, can_create_invoice, can_view_invoices
 from app.services.beam_client import beam_api, BeamConnectionError
 from app.config import (
     INVOICE_EXPIRATION_MINUTES, GROTH_PER_BEAM, DEFAULT_FEE_GROTH,
@@ -171,7 +171,7 @@ async def get_invoice(store_id: str, invoice_id: str, auth=Depends(can_view_invo
 
 
 @router.put("/stores/{store_id}/invoices/{invoice_id}")
-async def update_invoice(store_id: str, invoice_id: str, metadata: dict, auth=Depends(require_auth)):
+async def update_invoice(store_id: str, invoice_id: str, metadata: dict, auth=Depends(require_store_access)):
     inv = await db.invoices.find_one({"_id": invoice_id, "storeId": store_id})
     if not inv:
         raise HTTPException(status_code=404, detail="Invoice not found")
@@ -181,7 +181,7 @@ async def update_invoice(store_id: str, invoice_id: str, metadata: dict, auth=De
 
 
 @router.delete("/stores/{store_id}/invoices/{invoice_id}")
-async def archive_invoice(store_id: str, invoice_id: str, auth=Depends(require_auth)):
+async def archive_invoice(store_id: str, invoice_id: str, auth=Depends(require_store_access)):
     result = await db.invoices.update_one(
         {"_id": invoice_id, "storeId": store_id},
         {"$set": {"archived": True}},
@@ -192,7 +192,7 @@ async def archive_invoice(store_id: str, invoice_id: str, auth=Depends(require_a
 
 
 @router.post("/stores/{store_id}/invoices/{invoice_id}/unarchive")
-async def unarchive_invoice(store_id: str, invoice_id: str, auth=Depends(require_auth)):
+async def unarchive_invoice(store_id: str, invoice_id: str, auth=Depends(require_store_access)):
     result = await db.invoices.update_one(
         {"_id": invoice_id, "storeId": store_id},
         {"$set": {"archived": False}},
@@ -204,7 +204,7 @@ async def unarchive_invoice(store_id: str, invoice_id: str, auth=Depends(require
 
 
 @router.post("/stores/{store_id}/invoices/{invoice_id}/status")
-async def mark_invoice_status(store_id: str, invoice_id: str, req: MarkInvoiceRequest, auth=Depends(require_auth)):
+async def mark_invoice_status(store_id: str, invoice_id: str, req: MarkInvoiceRequest, auth=Depends(require_store_access)):
     inv = await db.invoices.find_one({"_id": invoice_id, "storeId": store_id})
     if not inv:
         raise HTTPException(status_code=404, detail="Invoice not found")

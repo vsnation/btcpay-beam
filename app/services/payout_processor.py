@@ -37,11 +37,14 @@ async def process_payouts():
             if address_type not in ("regular", "regular_new"):
                 fee = 1_100_000
 
-            # Mark as in progress
-            await db.payouts.update_one(
-                {"_id": payout["_id"]},
+            # Mark as in progress -- only if it is still waiting, so a payout
+            # cancelled since we read it is never sent.
+            claimed = await db.payouts.update_one(
+                {"_id": payout["_id"], "status": "AwaitingPayment"},
                 {"$set": {"status": "InProgress"}},
             )
+            if claimed.modified_count == 0:
+                continue
 
             # Send transaction
             result = beam_api.tx_send(

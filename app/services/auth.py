@@ -83,11 +83,53 @@ async def require_auth(auth=Depends(get_api_key_or_token)):
     return auth
 
 
+SERVER_ADMIN = "ServerAdmin"
+
+
+async def check_store_access(store_id: str, user_id: str):
+    """Return the store if the user owns it or was added to it; 404 / 403 otherwise."""
+    store = await db.stores.find_one({"_id": store_id})
+    if not store:
+        raise HTTPException(status_code=404, detail="Store not found")
+    if store.get("ownerId") != user_id:
+        access = await db.store_users.find_one({"storeId": store_id, "userId": user_id})
+        if not access:
+            raise HTTPException(status_code=403, detail="No access to this store")
+    return store
+
+
+async def require_store_access(store_id: str, auth=Depends(require_auth)):
+    """A user session with access to the store in the path."""
+    await check_store_access(store_id, auth["userId"])
+    return auth
+
+
+async def require_server_admin(auth=Depends(require_auth)):
+    """A user session belonging to a server admin.
+
+    The server has ONE BEAM wallet shared by every store, so anything that spends
+    from it (wallet send, pull payments, payout approval) or reads it (balance,
+    history, UTXOs) belongs to the server admin, not to a store owner.
+    """
+    user = await db.users.find_one({"_id": auth["userId"]})
+    if not user or SERVER_ADMIN not in user.get("roles", []):
+        raise HTTPException(status_code=403, detail="Server admin required")
+    return auth
+
+
+async def require_admin_store(store_id: str, auth=Depends(require_server_admin)):
+    """A server admin acting on a store that exists."""
+    if not await db.stores.find_one({"_id": store_id}):
+        raise HTTPException(status_code=404, detail="Store not found")
+    return auth
+
+
 # Invoice permissions
 def require_store_permission(permission: str):
     """Check the API key permission and the owner's access to the store."""
     async def check(store_id: str, auth=Depends(get_api_key_or_token)):
         if auth["type"] == "jwt":
+            await check_store_access(store_id, auth["userId"])
             return auth
 
         # Unscoped permissions apply to the key owner's stores.

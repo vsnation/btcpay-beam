@@ -31,9 +31,13 @@ errors = []
 wallet_available = False
 
 
-def headers(api_key=None):
+def headers(api_key=None, bearer=None, anonymous=False):
     h = {"Content-Type": "application/json"}
-    if api_key is not None:
+    if anonymous:
+        return h
+    if bearer is not None:
+        h["Authorization"] = f"Bearer {bearer}"
+    elif api_key is not None:
         h["Authorization"] = f"token {api_key}"
     elif state["token"]:
         h["Authorization"] = f"Bearer {state['token']}"
@@ -42,7 +46,8 @@ def headers(api_key=None):
     return h
 
 
-async def test(name, method, path, expected_status=200, body=None, check=None, needs_wallet=False, api_key=None):
+async def test(name, method, path, expected_status=200, body=None, check=None, needs_wallet=False, api_key=None,
+               bearer=None, anonymous=False):
     global passed, failed, skipped
     url = f"{BASE_URL}{path}"
 
@@ -54,13 +59,13 @@ async def test(name, method, path, expected_status=200, body=None, check=None, n
     try:
         async with httpx.AsyncClient(timeout=30) as client:
             if method == "GET":
-                r = await client.get(url, headers=headers(api_key))
+                r = await client.get(url, headers=headers(api_key, bearer, anonymous))
             elif method == "POST":
-                r = await client.post(url, headers=headers(api_key), json=body)
+                r = await client.post(url, headers=headers(api_key, bearer, anonymous), json=body)
             elif method == "PUT":
-                r = await client.put(url, headers=headers(api_key), json=body)
+                r = await client.put(url, headers=headers(api_key, bearer, anonymous), json=body)
             elif method == "DELETE":
-                r = await client.delete(url, headers=headers(api_key))
+                r = await client.delete(url, headers=headers(api_key, bearer, anonymous))
             else:
                 raise ValueError(f"Unknown method: {method}")
 
@@ -309,6 +314,75 @@ async def run_tests():
     if poid:
         await test("Approve payout", "POST", f"/api/v1/stores/{sid}/payouts/{poid}/approve")
         await test("Cancel payout", "POST", f"/api/v1/stores/{sid}/payouts/{poid}/cancel")
+
+    # ── Access control ──
+    # Every store shares the server's one wallet: strangers must not be able to sign
+    # up, store users must not reach other stores, and only the admin may spend.
+    print("\n--- Access Control ---")
+    await test("Open sign-up is closed", "POST", "/api/v1/users", expected_status=403, anonymous=True,
+               body={"email": f"stranger_{int(time.time())}@beam.test", "password": "testpass123"})
+    member = await test("Admin adds a store user", "POST", "/api/v1/users",
+                        body={"email": f"member_{int(time.time())}@beam.test", "password": "testpass123"})
+    if member:
+        mt = member["token"]
+        def not_admin(d):
+            assert "ServerAdmin" not in d["roles"], d["roles"]
+
+        await test("Store user is not an admin", "GET", "/api/v1/users/me", bearer=mt, check=not_admin)
+        await test("Store user cannot add users", "POST", "/api/v1/users", expected_status=403, bearer=mt,
+                   body={"email": f"x_{int(time.time())}@beam.test", "password": "testpass123"})
+        for name, method, path in [
+            ("read admin's store", "GET", f"/api/v1/stores/{sid}"),
+            ("list admin's invoices", "GET", f"/api/v1/stores/{sid}/invoices"),
+            ("list admin's webhooks", "GET", f"/api/v1/stores/{sid}/webhooks"),
+            ("read admin's webhook deliveries", "GET", f"/api/v1/stores/{sid}/webhooks/{wid}/deliveries"),
+            ("list admin's payment requests", "GET", f"/api/v1/stores/{sid}/payment-requests"),
+            ("list admin's pull payments", "GET", f"/api/v1/stores/{sid}/pull-payments"),
+        ]:
+            await test(f"Store user cannot {name}", method, path, expected_status=403, bearer=mt)
+        own = await test("Store user creates own store", "POST", "/api/v1/stores", bearer=mt, body={"name": "Member Shop"})
+        if own:
+            osid = own["id"]
+            await test("Store user lists own invoices", "GET", f"/api/v1/stores/{osid}/invoices", bearer=mt)
+            await test("Store user cannot send from the wallet", "POST",
+                       f"/api/v1/stores/{osid}/payment-methods/BEAM/wallet/send", expected_status=403, bearer=mt,
+                       body={"destination": "a" * 66, "amount": 1.0})
+            await test("Store user cannot read wallet history", "GET",
+                       f"/api/v1/stores/{osid}/payment-methods/BEAM/wallet/transactions", expected_status=403, bearer=mt)
+            await test("Store user cannot create a pull payment", "POST", f"/api/v1/stores/{osid}/pull-payments",
+                       expected_status=403, bearer=mt, body={"name": "x", "amount": 1.0, "currency": "BEAM"})
+            mkey = await test("Store user creates invoice key", "POST", "/api/v1/api-keys", bearer=mt,
+                              body={"permissions": ["btcpay.store.canviewinvoices"]})
+            if mkey:
+                await test("Store user's key cannot reach admin's store", "GET", f"/api/v1/stores/{sid}/invoices",
+                           expected_status=403, api_key=mkey["apiKey"])
+    await test("Wallet send needs an existing store", "POST",
+               "/api/v1/stores/no-such-store/payment-methods/BEAM/wallet/send", expected_status=404,
+               body={"destination": "a" * 66, "amount": 1.0})
+
+    # Claims sent at the same moment must not take more than the pull payment holds.
+    capped = await test("Create capped pull payment", "POST", f"/api/v1/stores/{sid}/pull-payments", body={
+        "name": "Capped", "amount": 10.0, "currency": "BEAM", "autoApproveClaims": False,
+    })
+    if capped:
+        url = f"{BASE_URL}/api/v1/pull-payments/{capped['id']}/payouts"
+        async with httpx.AsyncClient(timeout=30) as client:
+            rs = await asyncio.gather(*[
+                client.post(url, json={"destination": "a" * 64, "amount": 3.0}) for _ in range(8)
+            ])
+        ok = [r for r in rs if r.status_code == 200]
+        if len(ok) == 3:
+            passed += 1
+            print("  [OK]   Concurrent claims stop at the pull payment amount")
+        else:
+            failed += 1
+            errors.append(f"FAIL concurrent claims: {len(ok)} of 8 accepted, expected 3")
+            print(f"  [FAIL] Concurrent claims ({len(ok)} accepted)")
+        if ok:
+            po = ok[0].json()["id"]
+            await test("Cancel a claim", "POST", f"/api/v1/stores/{sid}/payouts/{po}/cancel")
+            await test("Cancel the same claim again", "POST", f"/api/v1/stores/{sid}/payouts/{po}/cancel",
+                       expected_status=422)
 
     # ── Wallet ──
     print("\n--- Store Wallet ---")

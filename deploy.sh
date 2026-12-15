@@ -134,7 +134,7 @@ check_dependencies() {
         error "MongoDB not found. Install MongoDB or Docker."
         error "  macOS:  brew install mongodb-community"
         error "  Linux:  sudo apt install mongodb"
-        error "  Docker: docker run -d -p 27017:27017 mongo:7"
+        error "  Docker: docker run -d -p 127.0.0.1:27017:27017 mongo:7"
         exit 1
     fi
 
@@ -273,7 +273,7 @@ start_mongodb() {
 
     if [ "${MONGO_VIA_DOCKER}" = "1" ]; then
         info "Starting MongoDB via Docker..."
-        docker run -d --name beampay-mongo -p 27017:27017 \
+        docker run -d --name beampay-mongo -p 127.0.0.1:27017:27017 \
             -v "${DATA_DIR}/mongo:/data/db" \
             mongo:7 &>/dev/null 2>&1 || {
             # Container might already exist

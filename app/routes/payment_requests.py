@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from bson import ObjectId
 from app.db import db
 from app.models.schemas import CreatePaymentRequestRequest
-from app.services.auth import require_auth
+from app.services.auth import require_store_access
 
 router = APIRouter(prefix="/api/v1", tags=["Payment Requests"])
 
@@ -27,13 +27,13 @@ def pr_response(pr):
 
 
 @router.get("/stores/{store_id}/payment-requests")
-async def list_payment_requests(store_id: str, auth=Depends(require_auth)):
+async def list_payment_requests(store_id: str, auth=Depends(require_store_access)):
     prs = await db.payment_requests.find({"storeId": store_id}).sort("createdTime", -1).to_list(None)
     return [pr_response(pr) for pr in prs]
 
 
 @router.post("/stores/{store_id}/payment-requests")
-async def create_payment_request(store_id: str, req: CreatePaymentRequestRequest, auth=Depends(require_auth)):
+async def create_payment_request(store_id: str, req: CreatePaymentRequestRequest, auth=Depends(require_store_access)):
     store = await db.stores.find_one({"_id": store_id})
     if not store:
         raise HTTPException(status_code=404, detail="Store not found")
@@ -59,7 +59,7 @@ async def create_payment_request(store_id: str, req: CreatePaymentRequestRequest
 
 
 @router.get("/stores/{store_id}/payment-requests/{pr_id}")
-async def get_payment_request(store_id: str, pr_id: str, auth=Depends(require_auth)):
+async def get_payment_request(store_id: str, pr_id: str, auth=Depends(require_store_access)):
     pr = await db.payment_requests.find_one({"_id": pr_id, "storeId": store_id})
     if not pr:
         raise HTTPException(status_code=404, detail="Payment request not found")
@@ -67,7 +67,7 @@ async def get_payment_request(store_id: str, pr_id: str, auth=Depends(require_au
 
 
 @router.put("/stores/{store_id}/payment-requests/{pr_id}")
-async def update_payment_request(store_id: str, pr_id: str, req: CreatePaymentRequestRequest, auth=Depends(require_auth)):
+async def update_payment_request(store_id: str, pr_id: str, req: CreatePaymentRequestRequest, auth=Depends(require_store_access)):
     pr = await db.payment_requests.find_one({"_id": pr_id, "storeId": store_id})
     if not pr:
         raise HTTPException(status_code=404, detail="Payment request not found")
@@ -86,7 +86,7 @@ async def update_payment_request(store_id: str, pr_id: str, req: CreatePaymentRe
 
 
 @router.delete("/stores/{store_id}/payment-requests/{pr_id}")
-async def delete_payment_request(store_id: str, pr_id: str, auth=Depends(require_auth)):
+async def delete_payment_request(store_id: str, pr_id: str, auth=Depends(require_store_access)):
     result = await db.payment_requests.delete_one({"_id": pr_id, "storeId": store_id})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Payment request not found")
@@ -94,7 +94,7 @@ async def delete_payment_request(store_id: str, pr_id: str, auth=Depends(require
 
 
 @router.post("/stores/{store_id}/payment-requests/{pr_id}/pay")
-async def pay_payment_request(store_id: str, pr_id: str, amount: float = None, auth=Depends(require_auth)):
+async def pay_payment_request(store_id: str, pr_id: str, amount: float = None, auth=Depends(require_store_access)):
     """Create an invoice to pay this payment request (BTCPay-compatible flow)."""
     from app.routes.invoices import create_invoice
     from app.models.schemas import CreateInvoiceRequest
