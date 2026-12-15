@@ -10,7 +10,7 @@ from app.db import db
 from app.models.schemas import (
     CreateInvoiceRequest, MarkInvoiceRequest, InvoiceStatus,
 )
-from app.services.auth import require_auth
+from app.services.auth import require_auth, can_create_invoice, can_view_invoices
 from app.services.beam_client import beam_api, BeamConnectionError
 from app.config import (
     INVOICE_EXPIRATION_MINUTES, GROTH_PER_BEAM, DEFAULT_FEE_GROTH,
@@ -62,7 +62,7 @@ async def list_invoices(
     includeArchived: bool = False,
     skip: int = 0,
     take: int = 50,
-    auth=Depends(require_auth),
+    auth=Depends(can_view_invoices),
 ):
     query = {"storeId": store_id}
     if not includeArchived:
@@ -83,7 +83,7 @@ async def list_invoices(
 
 
 @router.post("/stores/{store_id}/invoices")
-async def create_invoice(store_id: str, req: CreateInvoiceRequest, auth=Depends(require_auth)):
+async def create_invoice(store_id: str, req: CreateInvoiceRequest, auth=Depends(can_create_invoice)):
     store = await db.stores.find_one({"_id": store_id})
     if not store:
         raise HTTPException(status_code=404, detail="Store not found")
@@ -163,7 +163,7 @@ async def create_invoice(store_id: str, req: CreateInvoiceRequest, auth=Depends(
 
 
 @router.get("/stores/{store_id}/invoices/{invoice_id}")
-async def get_invoice(store_id: str, invoice_id: str, auth=Depends(require_auth)):
+async def get_invoice(store_id: str, invoice_id: str, auth=Depends(can_view_invoices)):
     inv = await db.invoices.find_one({"_id": invoice_id, "storeId": store_id})
     if not inv:
         raise HTTPException(status_code=404, detail="Invoice not found")
@@ -230,7 +230,7 @@ async def mark_invoice_status(store_id: str, invoice_id: str, req: MarkInvoiceRe
 
 
 @router.get("/stores/{store_id}/invoices/{invoice_id}/payment-methods")
-async def get_payment_methods(store_id: str, invoice_id: str, auth=Depends(require_auth)):
+async def get_payment_methods(store_id: str, invoice_id: str, auth=Depends(can_view_invoices)):
     inv = await db.invoices.find_one({"_id": invoice_id, "storeId": store_id})
     if not inv:
         raise HTTPException(status_code=404, detail="Invoice not found")

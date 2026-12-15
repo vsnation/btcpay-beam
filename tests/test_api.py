@@ -31,16 +31,18 @@ errors = []
 wallet_available = False
 
 
-def headers():
+def headers(api_key=None):
     h = {"Content-Type": "application/json"}
-    if state["token"]:
+    if api_key is not None:
+        h["Authorization"] = f"token {api_key}"
+    elif state["token"]:
         h["Authorization"] = f"Bearer {state['token']}"
     elif state["api_key"]:
         h["Authorization"] = f"token {state['api_key']}"
     return h
 
 
-async def test(name, method, path, expected_status=200, body=None, check=None, needs_wallet=False):
+async def test(name, method, path, expected_status=200, body=None, check=None, needs_wallet=False, api_key=None):
     global passed, failed, skipped
     url = f"{BASE_URL}{path}"
 
@@ -52,13 +54,13 @@ async def test(name, method, path, expected_status=200, body=None, check=None, n
     try:
         async with httpx.AsyncClient(timeout=30) as client:
             if method == "GET":
-                r = await client.get(url, headers=headers())
+                r = await client.get(url, headers=headers(api_key))
             elif method == "POST":
-                r = await client.post(url, headers=headers(), json=body)
+                r = await client.post(url, headers=headers(api_key), json=body)
             elif method == "PUT":
-                r = await client.put(url, headers=headers(), json=body)
+                r = await client.put(url, headers=headers(api_key), json=body)
             elif method == "DELETE":
-                r = await client.delete(url, headers=headers())
+                r = await client.delete(url, headers=headers(api_key))
             else:
                 raise ValueError(f"Unknown method: {method}")
 
@@ -186,6 +188,56 @@ async def run_tests():
     await test("Update invoice metadata", "PUT", f"/api/v1/stores/{sid}/invoices/{iid}", body={
         "test": True, "updated": True,
     }, needs_wallet=True)
+
+    # ── API Key Permissions ──
+    print("\n--- API Key Permissions ---")
+    keys = "/api/v1/api-keys"
+    invoices = f"/api/v1/stores/{sid}/invoices"
+    wallet = f"/api/v1/stores/{sid}/payment-methods/BEAM/wallet"
+
+    if state["api_key"]:
+        key = state["api_key"]
+        await test("List invoices with default key", "GET", invoices, api_key=key)
+        await test("Deny access outside owned stores", "GET", "/api/v1/stores/other/invoices",
+                   expected_status=403, api_key=key)
+        for name, method, path in [
+            ("wallet transfers", "POST", wallet + "/send"),
+            ("wallet history", "GET", wallet + "/transactions"),
+            ("key creation", "POST", keys),
+            ("webhook access", "GET", f"/api/v1/stores/{sid}/webhooks"),
+            ("manual settlement", "POST", f"{invoices}/{iid}/status"),
+        ]:
+            await test(f"Deny {name}", method, path, expected_status=403, api_key=key)
+
+    reader = await test("Create invoice read key", "POST", keys, body={
+        "label": "reader",
+        "permissions": [f"btcpay.store.canviewinvoices:{sid}"],
+    })
+    if reader:
+        def check_reader(data):
+            assert data["permissions"] == reader["permissions"]
+
+        key = reader["apiKey"]
+        await test("Check active key permissions", "GET", keys + "/current", api_key=key, check=check_reader)
+        await test("List invoices with read key", "GET", invoices, api_key=key)
+        await test("Get invoice with read key", "GET", f"{invoices}/{iid}", api_key=key, needs_wallet=True)
+        await test("Get payment methods with read key", "GET", f"{invoices}/{iid}/payment-methods",
+                   api_key=key, needs_wallet=True)
+        await test("Deny creation with read key", "POST", invoices, body={"amount": 1},
+                   expected_status=403, api_key=key)
+        other = await test("Create second store", "POST", "/api/v1/stores", body={"name": "Second Store"})
+        if other:
+            await test("Deny access to second store", "GET", f"/api/v1/stores/{other['id']}/invoices",
+                       expected_status=403, api_key=key)
+
+    writer = await test("Create invoice creation key", "POST", keys, body={
+        "permissions": ["btcpay.store.cancreateinvoice"],
+    })
+    if writer:
+        key = writer["apiKey"]
+        await test("Create invoice with create key", "POST", invoices, body={"amount": 1, "currency": "BEAM"},
+                   api_key=key, needs_wallet=True)
+        await test("Deny listing with create key", "GET", invoices, expected_status=403, api_key=key)
 
     # Checkout page
     await test("Checkout page (HTML)", "GET", f"/i/{iid}", needs_wallet=True)

@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from bson import ObjectId
 from app.db import db
 from app.models.schemas import CreateApiKeyRequest, ApiKeyResponse
-from app.services.auth import require_auth, create_api_key
+from app.services.auth import require_auth, create_api_key, get_api_key_or_token
 
 router = APIRouter(prefix="/api/v1", tags=["API Keys"])
 
@@ -29,10 +29,10 @@ async def create_key(req: CreateApiKeyRequest, auth=Depends(require_auth)):
 
 
 @router.get("/api-keys/current")
-async def get_current_key(auth=Depends(require_auth)):
+async def get_current_key(auth=Depends(get_api_key_or_token)):
     if auth["type"] != "apikey":
         return {"permissions": auth["permissions"], "type": "jwt"}
-    key_doc = await db.api_keys.find_one({"userId": auth["userId"]})
+    key_doc = await db.api_keys.find_one({"_id": auth["keyId"], "userId": auth["userId"]})
     if not key_doc:
         raise HTTPException(status_code=404, detail="No API key found")
     return {

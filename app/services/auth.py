@@ -56,7 +56,12 @@ async def get_api_key_or_token(
             key_value = api_key[6:]
         key_doc = await db.api_keys.find_one({"key": key_value})
         if key_doc:
-            return {"userId": key_doc["userId"], "permissions": key_doc.get("permissions", []), "type": "apikey"}
+            return {
+                "userId": key_doc["userId"],
+                "keyId": key_doc["_id"],
+                "permissions": key_doc.get("permissions", []),
+                "type": "apikey",
+            }
 
     # Try Bearer JWT
     if bearer:
@@ -72,10 +77,39 @@ async def get_api_key_or_token(
 
 
 async def require_auth(auth=Depends(get_api_key_or_token)):
+    """Require a user session on routes without an API key permission."""
+    if auth["type"] != "jwt":
+        raise HTTPException(status_code=403, detail="User session required")
     return auth
 
 
-async def get_user_from_auth(auth=Depends(get_api_key_or_token)):
+# Invoice permissions
+def require_store_permission(permission: str):
+    """Check the API key permission and the owner's access to the store."""
+    async def check(store_id: str, auth=Depends(get_api_key_or_token)):
+        if auth["type"] == "jwt":
+            return auth
+
+        # Unscoped permissions apply to the key owner's stores.
+        permissions = auth["permissions"]
+        if not isinstance(permissions, list) or (
+            permission not in permissions and f"{permission}:{store_id}" not in permissions
+        ):
+            raise HTTPException(status_code=403, detail="Permission denied")
+
+        store = await db.stores.find_one({"_id": store_id, "ownerId": auth["userId"]})
+        if not store:
+            raise HTTPException(status_code=403, detail="Permission denied")
+        return auth
+
+    return check
+
+
+can_view_invoices = require_store_permission("btcpay.store.canviewinvoices")
+can_create_invoice = require_store_permission("btcpay.store.cancreateinvoice")
+
+
+async def get_user_from_auth(auth=Depends(require_auth)):
     user = await db.users.find_one({"_id": auth["userId"]})
     if not user:
         raise HTTPException(status_code=401, detail="User not found")
